@@ -3,60 +3,48 @@ import { normalizeArticle } from '../utils/article.js';
 import { mergeAndRankArticles } from '../utils/newsAggregation.js';
 import { MOCK_ARTICLES } from '../utils/mockNews.js';
 
-const NEWS_API_KEY = import.meta.env.VITE_NEWS_API_KEY;
-const NEWS_COUNTRY = import.meta.env.VITE_NEWS_COUNTRY || 'us';
-const NEWS_API_URL = 'https://newsapi.org/v2/top-headlines';
+const GNEWS_API_KEY = import.meta.env.VITE_GNEWS_API_KEY;
+const GNEWS_API_URL = 'https://gnews.io/api/v4/top-headlines';
 
-const CATEGORY_CONFIG = {
-  technology: {
-    newsApiCategory: 'technology',
-    keyword: 'technology',
-  },
-  business: {
-    newsApiCategory: 'business',
-    keyword: 'business',
-  },
-  sports: {
-    newsApiCategory: 'sports',
-    keyword: 'sports',
-  },
-  ai: {
-    newsApiCategory: '',
-    keyword: 'artificial intelligence OR AI',
-  },
-  world: {
-    newsApiCategory: '',
-    keyword: 'world international',
-  },
+const CATEGORY_MAP = {
+  technology: 'technology',
+  business: 'business',
+  sports: 'sports',
+  ai: 'technology',   // mapped
+  world: 'world',
 };
 
-function buildNewsApiUrl({ category, query, page, pageSize }) {
-  const config = CATEGORY_CONFIG[category] || CATEGORY_CONFIG.technology;
+function buildGNewsUrl({ category, query, pageSize }) {
   const params = new URLSearchParams({
-    country: NEWS_COUNTRY,
-    page: String(page),
-    pageSize: String(pageSize),
+    lang: 'en',
+    max: String(pageSize),
+    apikey: GNEWS_API_KEY,
   });
 
-  if (config.newsApiCategory) params.set('category', config.newsApiCategory);
-  if (query) params.set('q', query);
-  if (!query && config.keyword && !config.newsApiCategory) {
-    params.set('q', config.keyword);
-  }
+  const mappedCategory = CATEGORY_MAP[category] || 'technology';
 
-  return `${NEWS_API_URL}?${params.toString()}`;
+  if (mappedCategory) params.set('topic', mappedCategory);
+  if (query) params.set('q', query);
+
+  return `${GNEWS_API_URL}?${params.toString()}`;
 }
 
-function normalizeNewsApiArticle(article, category) {
+function normalizeGNewsArticle(article, category) {
   return normalizeArticle({
-    ...article,
-    provider: 'NewsAPI',
+    title: article.title,
+    description: article.description,
+    url: article.url,
+    urlToImage: article.image,
+    publishedAt: article.publishedAt,
+    source: { name: article.source?.name || 'GNews' },
+    provider: 'GNews',
     category,
   });
 }
 
 function getMockArticles({ category, query, page, pageSize }) {
   const start = (page - 1) * pageSize;
+
   const filtered = mergeAndRankArticles(
     MOCK_ARTICLES.map((article) =>
       normalizeArticle({ ...article, provider: 'Mock' }),
@@ -67,30 +55,25 @@ function getMockArticles({ category, query, page, pageSize }) {
   return filtered.slice(start, start + pageSize);
 }
 
-async function fetchNewsApi({ category, query, page, pageSize, signal }) {
-  if (!NEWS_API_KEY) {
-    throw new Error('NewsAPI key is not configured.');
+async function fetchGNews({ category, query, pageSize, signal }) {
+  if (!GNEWS_API_KEY) {
+    throw new Error('GNews API key is not configured.');
   }
 
   const response = await fetch(
-    buildNewsApiUrl({ category, query, page, pageSize }),
-    {
-      headers: {
-        'X-Api-Key': NEWS_API_KEY,
-      },
-      signal,
-    },
+    buildGNewsUrl({ category, query, pageSize }),
+    { signal }
   );
 
   const payload = await response.json();
 
-  if (!response.ok || payload.status === 'error') {
-    throw new Error(payload.message || 'NewsAPI request failed.');
+  if (!response.ok) {
+    throw new Error(payload.message || 'GNews request failed.');
   }
 
   return (payload.articles || [])
     .filter((article) => article.title && article.title !== '[Removed]')
-    .map((article) => normalizeNewsApiArticle(article, category));
+    .map((article) => normalizeGNewsArticle(article, category));
 }
 
 export async function fetchNews({
@@ -101,14 +84,14 @@ export async function fetchNews({
   signal,
 } = {}) {
   const normalizedQuery = query.trim();
+
   let liveArticles = [];
   let sourceIssue = '';
 
   try {
-    liveArticles = await fetchNewsApi({
+    liveArticles = await fetchGNews({
       category,
       query: normalizedQuery,
-      page,
       pageSize,
       signal,
     });
@@ -117,8 +100,13 @@ export async function fetchNews({
     sourceIssue = error.message;
   }
 
-  const mergedArticles = mergeAndRankArticles(liveArticles, normalizedQuery);
+  const mergedArticles = mergeAndRankArticles(
+    liveArticles,
+    normalizedQuery,
+  );
+
   const hasLiveArticles = mergedArticles.length > 0;
+
   const articles = hasLiveArticles
     ? mergedArticles.slice(0, DEFAULT_PAGE_SIZE)
     : getMockArticles({
@@ -133,12 +121,14 @@ export async function fetchNews({
     isFallback: !hasLiveArticles,
     fallbackReason: hasLiveArticles
       ? ''
-      : sourceIssue || 'NewsAPI was unavailable, so curated mock articles are shown.',
+      : sourceIssue || 'Live news unavailable, showing curated mock data.',
     sourceSummary: {
-      newsApi: hasLiveArticles ? 'fulfilled' : 'rejected',
+      gnews: hasLiveArticles ? 'fulfilled' : 'rejected',
       mock: hasLiveArticles ? 'idle' : 'fulfilled',
     },
     hasMore:
-      hasLiveArticles ? liveArticles.length >= pageSize : articles.length >= pageSize,
+      hasLiveArticles
+        ? liveArticles.length >= pageSize
+        : articles.length >= pageSize,
   };
 }
