@@ -38,10 +38,16 @@ function parseRSS(xmlText, category) {
 async function fetchRSS({ category, signal }) {
   const feed = RSS_FEEDS[category] || RSS_FEEDS.technology;
 
-  const res = await fetch(PROXY + encodeURIComponent(feed), { signal });
-  const text = await res.text();
+  console.log("Fetching RSS:", feed);
 
-  if (!res.ok) throw new Error("RSS fetch failed");
+  const res = await fetch(PROXY + encodeURIComponent(feed), { signal });
+
+  console.log("Response status:", res.status);
+
+  const text = await res.text();
+  console.log("Response length:", text.length);
+
+  if (!res.ok || !text) throw new Error("RSS fetch failed");
 
   return parseRSS(text, category);
 }
